@@ -26,7 +26,15 @@ function extractFunction(name) {
 
 const timeOf = new Function(`${extractFunction('timeOf')}; return timeOf`)()
 const matches = new Function(`${extractFunction('matches')}; return matches`)()
-const sessionsOf = new Function('matches', 'timeOf', `${extractFunction('sessionsOf')}; return sessionsOf`)(matches, timeOf)
+const reconcileOrder = new Function(`${extractFunction('reconcileOrder')}; return reconcileOrder`)()
+const sessionsOf = new Function(
+	'matches',
+	'timeOf',
+	'reconcileOrder',
+	`${extractFunction('sessionsOf')}; return sessionsOf`,
+)(matches, timeOf, reconcileOrder)
+const moveAnchor = new Function(`${extractFunction('moveAnchor')}; return moveAnchor`)()
+const moveIdBefore = new Function(`${extractFunction('moveIdBefore')}; return moveIdBefore`)()
 
 test('shows ordinary fork sessions but hides subagent source sessions', () => {
 	const rows = sessionsOf(
@@ -41,7 +49,52 @@ test('shows ordinary fork sessions but hides subagent source sessions', () => {
 		},
 		'',
 		'default',
+		'updated',
+		undefined,
 	)
 
 	assert.deepEqual(rows.map((row) => row.id), ['fork', 'main'])
+})
+
+test('manual order wins over recency and keeps pinned sessions on top', () => {
+	const rows = sessionsOf(
+		{ sessionIds: ['a', 'b', 'c'] },
+		{ pinnedSessionIds: ['b'] },
+		{
+			byId: {
+				a: { id: 'a', title: 'A', updatedAt: 1 },
+				b: { id: 'b', title: 'B', updatedAt: 2 },
+				c: { id: 'c', title: 'C', updatedAt: 3 },
+			},
+		},
+		'',
+		'default',
+		'manual',
+		['c', 'a'],
+	)
+
+	assert.deepEqual(rows.map((row) => row.id), ['b', 'c', 'a'])
+})
+
+test('reconcileOrder keeps saved order, drops departed ids and appends newcomers in host order', () => {
+	assert.deepEqual(reconcileOrder(['a', 'b', 'c', 'd'], ['c', 'gone', 'a']), ['c', 'a', 'b', 'd'])
+	assert.deepEqual(reconcileOrder(['a'], undefined), ['a'])
+	assert.deepEqual(reconcileOrder([], ['a', 'b']), [])
+})
+
+test('moveAnchor resolves before/after and rejects no-op drops', () => {
+	// Dropping above the third row lands before it; below it lands before the next row.
+	assert.deepEqual(moveAnchor(['a', 'b', 'c'], 'a', 'c', false), { beforeId: 'c' })
+	assert.deepEqual(moveAnchor(['a', 'b', 'c'], 'a', 'b', true), { beforeId: 'c' })
+	// After the last row appends to the end.
+	assert.deepEqual(moveAnchor(['a', 'b', 'c'], 'a', 'c', true), { beforeId: undefined })
+	// Same row or unknown ids are no-ops.
+	assert.equal(moveAnchor(['a', 'b'], 'a', 'a', false), null)
+	assert.equal(moveAnchor(['a', 'b'], 'x', 'b', false), null)
+})
+
+test('moveIdBefore inserts at the anchor and keeps the remaining order', () => {
+	assert.deepEqual(moveIdBefore(['a', 'b', 'c'], 'c', 'a'), ['c', 'a', 'b'])
+	assert.deepEqual(moveIdBefore(['a', 'b', 'c'], 'a', 'c'), ['b', 'a', 'c'])
+	assert.deepEqual(moveIdBefore(['a', 'b', 'c'], 'a', undefined), ['b', 'c', 'a'])
 })
