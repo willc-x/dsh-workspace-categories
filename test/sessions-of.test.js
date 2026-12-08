@@ -35,7 +35,12 @@ const sessionsOf = new Function(
 )(matches, timeOf, reconcileOrder)
 const moveAnchor = new Function(`${extractFunction('moveAnchor')}; return moveAnchor`)()
 const moveIdBefore = new Function(`${extractFunction('moveIdBefore')}; return moveIdBefore`)()
-const sessionRowTriggerProps = new Function(`${extractFunction('sessionRowTriggerProps')}; return sessionRowTriggerProps`)()
+const { sessionRowTriggerProps, workspaceRowTriggerProps } = new Function([
+	extractFunction('rowTriggerProps'),
+	extractFunction('sessionRowTriggerProps'),
+	extractFunction('workspaceRowTriggerProps'),
+	'return { sessionRowTriggerProps, workspaceRowTriggerProps }',
+].join('\n'))()
 
 test('shows ordinary fork sessions but hides subagent source sessions', () => {
 	const rows = sessionsOf(
@@ -137,4 +142,124 @@ test('row activation works with or without the shared menu and ignores nested co
 		assert.deepEqual(opened, ['main', 'main'])
 		assert.equal(prevented, 2)
 	}
+})
+
+test('passes the workspaces’ own identifiers, paths and displayed titles to the shared menu', () => {
+	const onToggle = () => assert.fail('opening a context menu must not toggle the workspace')
+	let opened
+	const getTriggerProps = (target, handlers) => ({ ...handlers, onContextMenu: () => { opened = target } })
+	for (const workspace of [
+		{ workspaceId: 'project-a', path: '/projects/a', title: 'My project' },
+		{ workspaceId: 'project-b', path: '/projects/b', title: '' },
+	]) {
+		const trigger = workspaceRowTriggerProps(workspace, onToggle, getTriggerProps)
+		trigger.onContextMenu()
+		assert.deepEqual(opened, {
+			kind: 'workspace',
+			value: { workspaceId: workspace.workspaceId, path: workspace.path, displayTitle: workspace.title || workspace.path },
+		})
+	}
+})
+
+test('does not attach a workspace menu to entries without a workspace ID or path', () => {
+	const getTriggerProps = () => assert.fail('entries without a workspace ID or path have no menu target')
+	for (const workspace of [{ path: '/projects/a' }, { workspaceId: 'project-a' }]) {
+		const trigger = workspaceRowTriggerProps(workspace, () => {}, getTriggerProps)
+		assert.equal(trigger.onContextMenu, undefined)
+		assert.equal(trigger.tabIndex, 0)
+	}
+})
+
+test('keyboard toggles the workspace row, not its nested controls or menu shortcut', () => {
+	const row = {}
+	const workspace = { workspaceId: 'project-a', path: '/projects/a' }
+	for (const getTriggerProps of [undefined, (_target, handlers) => handlers]) {
+		let toggled = 0
+		let prevented = 0
+		const trigger = workspaceRowTriggerProps(workspace, () => { toggled++ }, getTriggerProps)
+		const event = { target: row, currentTarget: row, preventDefault: () => { prevented++ } }
+		trigger.onKeyDown({ ...event, key: 'Enter' })
+		trigger.onKeyDown({ ...event, key: ' ' })
+		trigger.onKeyDown({ ...event, key: ' ', target: {} })
+		trigger.onKeyDown({ ...event, key: 'F10', shiftKey: true })
+		assert.equal(toggled, 2)
+		assert.equal(prevented, 2)
+	}
+})
+
+test('allows the host menu shortcut on a workspace header but not on its category picker', () => {
+	const row = {}
+	let opened = 0
+	const trigger = workspaceRowTriggerProps(
+		{ workspaceId: 'project-a', path: '/projects/a' },
+		() => assert.fail('the menu shortcut must not toggle the workspace'),
+		(_target, handlers) => ({ ...handlers, onKeyDown: () => { opened++ } }),
+	)
+	trigger.onKeyDown({ key: 'F10', shiftKey: true, target: {}, currentTarget: row })
+	assert.equal(opened, 0)
+	trigger.onKeyDown({ key: 'F10', shiftKey: true, target: row, currentTarget: row })
+	assert.equal(opened, 1)
+})
+
+const createWorkspaceActionBridgeStore = new Function([
+	extractFunction('readWorkspaceActionBridge'),
+	extractFunction('createWorkspaceActionBridgeStore'),
+	'return createWorkspaceActionBridgeStore',
+].join('\n'))()
+
+test('the workspace menu uses the native browser request and mutation callbacks while its slot is shadowed', async () => {
+	const mutations = []
+	let request = null
+	const requestStore = { getSnapshot: () => request, subscribe: () => () => {} }
+	let injects = 0
+	const nativeEntry = {
+		locale: 'workspace',
+		children: { 'sidebar.workspaces.directoryFlow': { kind: 'single', scope: 'root' } },
+		inject() {
+			injects++
+			return {
+				hooks: { workspaceActionRequest: requestStore },
+				renameWorkspace: async (id, title) => mutations.push(['rename', id, title]),
+				deleteWorkspace: async (id) => mutations.push(['delete', id]),
+				settleWorkspaceAction: () => { request = null },
+			}
+		},
+	}
+	const winner = { locale: 'workspace', inject: () => assert.fail('the override is not the native workspace owner') }
+	let entries = [winner, nativeEntry]
+	let notify
+	const store = createWorkspaceActionBridgeStore({
+		entries(key) { assert.equal(key, 'sidebar.workspaces'); return entries },
+		subscribe(key, listener) {
+			assert.equal(key, 'sidebar.workspaces')
+			notify = listener
+			return () => { notify = undefined }
+		},
+	})
+	const bridge = store.getSnapshot()
+	assert.equal(bridge, store.getSnapshot())
+	assert.equal(injects, 1)
+	assert.equal(bridge.requestStore, requestStore)
+	request = { action: 'rename', workspaceId: 'project-a', displayTitle: 'Old title' }
+	assert.equal(bridge.requestStore.getSnapshot(), request)
+	await bridge.rename(request.workspaceId, 'New title')
+	bridge.settle()
+	assert.equal(request, null)
+	request = { action: 'delete', workspaceId: 'project-b', displayTitle: 'Other project' }
+	await bridge.remove(request.workspaceId)
+	assert.deepEqual(mutations, [['rename', 'project-a', 'New title'], ['delete', 'project-b']])
+	let changes = 0
+	const dispose = store.subscribe(() => { changes++ })
+	entries = [winner, { ...nativeEntry, inject: () => ({ hooks: {} }) }]
+	notify()
+	assert.equal(changes, 1)
+	assert.equal(store.getSnapshot(), null)
+	dispose()
+	assert.equal(notify, undefined)
+})
+
+test('the tree still loads on hosts without sidebar registration introspection', () => {
+	const store = createWorkspaceActionBridgeStore({})
+	assert.equal(store.getSnapshot(), null)
+	assert.doesNotThrow(store.subscribe(() => {}))
 })
