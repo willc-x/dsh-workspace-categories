@@ -34,12 +34,13 @@
 | 分类排序 | 拖动分类行本身，按落点前后重排；顺序存在 `localStorage` 的 `categories` 数组里 |
 | 折叠 | 分类行 / 工作区行点击折叠，状态持久化 |
 | 会话 | 展开工作区时默认显示 5 条，`显示更多` 每次 +10；点会话行打开该会话 |
+| 会话右键菜单 | 右键会话标题，或聚焦会话行后按 `Shift+F10`，打开 DSH 同一套菜单，无需先切回原生列表。支持重命名、置顶、分叉、复制 Session ID、归档，以及归档管理器启用时提供的收藏、移动、删除等操作；菜单项按会话状态和已启用的插件显示。空白会话及未提供共享菜单的宿主保持原行为 |
 | 行尾数字 | 分类/工作区行尾的数量徽标用 `order`+`margin-left:auto` 顶到最右侧 |
 | 运行中标记 | 会话行右侧脉冲点 |
 | 悬浮提示 | 行内图标按钮（归档/取消归档、`+`、铅笔、`×`）复用应用自带的 `Tooltip` 原语：`side: 'bottom'`、`align: 'end'`、`delayMs: 500`，与官方 `ArchiveSessionRowButton` 同一套参数，提示文字就是按钮的 `aria-label`。`@deepseek-ai/dsh-client-ui-primitives` 是平台种子模块（前端 shell 的 `staticModules` 表里有它），所以能直接 `require`；万一将来不在种子里，`require` 抛错会被吞掉并退回原生 `title`，不会连累整棵树 |
 | 新建会话 | 工作区行的 `+`，走 `ctx.uiWorkspace.startSession(workspaceId)` |
 | **会话归档** | 会话行右侧的归档按钮：调 `ctx.get('workspaces').archiveSession(id)`；成功的会话从树上消失并在左下方弹一条「已归档「xxx」· 撤销」的提示。仍在干活的会话会被 Host 拒绝（`workspace/session-active`），此时按官方同款流程问一句「停止并归档？」，确认后带 `{ stopActivity: true }` 重试。归档行上的按钮变成「取消归档」，调 `unarchiveSession(id)` |
-| 归档筛选 | 搜索框右侧的三态下拉：`隐藏归档`（默认）/ `含归档` / `仅归档`，与官方浏览器的 `sessionVisible` 语义一致。外观是自带 caret 的斜纹小胶囊（`appearance:none` 去掉原生白底，弹出列表用 `Canvas/CanvasText` 跟随主题），选中非默认项时加粗高亮 |
+| 归档筛选 | 搜索框右侧的三态下拉：`隐藏归档`（默认）/ `含归档` / `仅归档`，与官方浏览器的 `sessionVisible` 语义一致。外观是自带 caret 的斜纹小胶囊（`appearance:none` 去掉原生白底，弹出列表用 `Canvas/CanvasText` 跟随主题），选中非默认项时加粗高亮。右键归档后，若要在分类树里查看该会话，请将此处切到「含归档」；原生归档提示里的「显示已归档会话」只切换原生列表的筛选 |
 | **新建工作区** | 顶栏文件夹按钮、每个分类行的 `+`、以及「未分类」行的 `+`：调起系统目录选择器，选中后立即成为工作区；从分类行发起时会**自动归入该分类** |
 | 筛选 | 顶部输入框同时匹配工作区（标题/路径）和会话（标题/路径/id）；展开工作区时会话列表也按同一关键词过滤 |
 | 排序 | 搜索框右侧的排序下拉：`最近更新`（默认，置顶优先 + `updatedAt` 倒序）或 `手动排序`。切到手动时以当前屏幕上的顺序为基准，之后拖动会话行即可调整（置顶会话仍固定在最上面，与官方浏览器一致） |
@@ -59,7 +60,7 @@ const workspace = await ctx.get('workspaces').create({ path })
 
 `pick()` 返回绝对路径，用户取消时返回 `null`（此时什么都不做）。`workspaces.create({ path })` 会把已存在的绝对路径解析成一个 Workspace 行，并且客户端模型**立刻**把新行并入快照，所以树会自己刷新，不用重载。失败（比如路径不可用）会在树顶显示一条可关闭的错误条。
 
-数据全部来自客户端 Cordis 服务；只有「工作区手动排序」会写回 host，其余全是本地 UI 状态：
+分类、会话手动顺序和视图选项是本地 UI 状态。会话菜单直接复用宿主的 `session` 菜单目标，不另写重命名、删除确认等流程；工作区排序、新建、归档等操作也交给客户端 Cordis 服务：
 
 ```js
 ctx.get('workspaces').list   // { items: [{ workspaceId, path, title, sessionIds, ... }], archivedSessionIds, pinnedSessionIds, phase }
