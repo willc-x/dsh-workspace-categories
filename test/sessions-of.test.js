@@ -35,6 +35,7 @@ const sessionsOf = new Function(
 )(matches, timeOf, reconcileOrder)
 const moveAnchor = new Function(`${extractFunction('moveAnchor')}; return moveAnchor`)()
 const moveIdBefore = new Function(`${extractFunction('moveIdBefore')}; return moveIdBefore`)()
+const sessionRowTriggerProps = new Function(`${extractFunction('sessionRowTriggerProps')}; return sessionRowTriggerProps`)()
 
 test('shows ordinary fork sessions but hides subagent source sessions', () => {
 	const rows = sessionsOf(
@@ -97,4 +98,43 @@ test('moveIdBefore inserts at the anchor and keeps the remaining order', () => {
 	assert.deepEqual(moveIdBefore(['a', 'b', 'c'], 'c', 'a'), ['c', 'a', 'b'])
 	assert.deepEqual(moveIdBefore(['a', 'b', 'c'], 'a', 'c'), ['b', 'a', 'c'])
 	assert.deepEqual(moveIdBefore(['a', 'b', 'c'], 'a', undefined), ['b', 'c', 'a'])
+})
+
+test('passes the row session and title to the shared menu even for an archived fork', () => {
+	const onOpen = () => assert.fail('opening a context menu must not open the session')
+	const onContextMenu = () => {}
+	const trigger = sessionRowTriggerProps(
+		{ id: 'fork', parentId: 'main', displayTitle: 'Archived fork', archived: true },
+		onOpen,
+		(target, handlers) => {
+			assert.deepEqual(target, { kind: 'session', value: { sessionId: 'fork', displayTitle: 'Archived fork' } })
+			return { ...handlers, onContextMenu }
+		},
+	)
+	assert.equal(trigger.onContextMenu, onContextMenu)
+	assert.equal(trigger.tabIndex, 0)
+	assert.equal(typeof trigger.onKeyDown, 'function')
+})
+
+test('leaves a blank session without a custom menu', () => {
+	const trigger = sessionRowTriggerProps({ id: 'blank', blank: true }, () => {}, () => assert.fail('blank sessions have no menu target'))
+	assert.equal(trigger.onContextMenu, undefined)
+	assert.equal(trigger.tabIndex, 0)
+})
+
+test('row activation works with or without the shared menu and ignores nested controls', () => {
+	const row = {}
+	for (const getTriggerProps of [undefined, (_target, handlers) => handlers]) {
+		const opened = []
+		let prevented = 0
+		const trigger = sessionRowTriggerProps({ id: 'main' }, (id) => opened.push(id), getTriggerProps)
+		const event = { target: row, currentTarget: row, preventDefault: () => { prevented++ } }
+		trigger.onKeyDown({ ...event, key: 'Enter' })
+		trigger.onKeyDown({ ...event, key: ' ' })
+		trigger.onKeyDown({ ...event, key: 'Enter', target: {} })
+		trigger.onKeyDown({ ...event, key: 'Enter', metaKey: true })
+		trigger.onKeyDown({ ...event, key: 'F10', shiftKey: true })
+		assert.deepEqual(opened, ['main', 'main'])
+		assert.equal(prevented, 2)
+	}
 })
